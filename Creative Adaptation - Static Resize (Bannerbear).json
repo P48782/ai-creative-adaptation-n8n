@@ -1,0 +1,340 @@
+{
+  "name": "Creative Adaptation - Static Resize (Bannerbear)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "mode": "list",
+          "value": "REPLACE_WITH_YOUR_DRIVE_FOLDER_ID"
+        },
+        "event": "fileCreated",
+        "options": {}
+      },
+      "id": "ccdf671d-abda-4d4a-873e-b4b2bda81532",
+      "name": "New Master Creative",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "notes": "Watches a Drive folder for new master creatives. Swap for a Dropbox trigger if you prefer."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "fileId",
+              "type": "string",
+              "value": "={{ $json.id }}"
+            },
+            {
+              "id": "a2",
+              "name": "fileName",
+              "type": "string",
+              "value": "={{ $json.name }}"
+            },
+            {
+              "id": "a3",
+              "name": "fileUrl",
+              "type": "string",
+              "value": "={{ $json.webContentLink }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fc1ec9b3-4d50-4276-be74-a4f7d18b485b",
+      "name": "Extract File Metadata",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: \"claude-sonnet-4-6\",\n  max_tokens: 1000,\n  system: \"You plan creative resizes for a brand. Given a master creative file name and a fixed list of required output formats (newspaper_half, newspaper_quarter, standee), return ONLY a JSON array. Each item: format_name, width_px, height_px, bannerbear_template_uid, crop_focus (top|center|bottom). No prose, no markdown fences.\",\n  messages: [{ role: \"user\", content: \"Master creative: \" + $json.fileName }]\n}) }}",
+        "options": {}
+      },
+      "id": "39b7cdc3-ddb3-4bf8-9de9-146246dc2215",
+      "name": "AI Agent - Format Plan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "notes": "Uses a header-auth credential storing your Anthropic API key as x-api-key. This is the agentic step: it decides crop focus and maps each format to a Bannerbear template."
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.content[0].text;\nconst formats = JSON.parse(raw);\nreturn formats.map(f => ({ json: { ...f, fileId: $('Extract File Metadata').first().json.fileId, fileName: $('Extract File Metadata').first().json.fileName } }));"
+      },
+      "id": "db9c30be-9daa-4555-9dc9-0cbd6b822d75",
+      "name": "Parse Format Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "=",
+        "options": {}
+      },
+      "id": "0050690c-b5fe-4984-ba56-dcb676a1966a",
+      "name": "Split By Target Format",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        880,
+        0
+      ],
+      "notes": "Parse Format Plan already returns one item per format, so this passes items through 1:1. Kept as an explicit node for readability in the editor."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.bannerbear.com/v2/images",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  template: $json.bannerbear_template_uid,\n  modifications: [\n    { name: \"master_image\", image_url: $('Extract File Metadata').first().json.fileUrl },\n    { name: \"crop_focus\", text: $json.crop_focus }\n  ],\n  metadata: $json.format_name\n}) }}",
+        "options": {}
+      },
+      "id": "af1bdcee-87ed-4844-bfef-dc10570ffb01",
+      "name": "Bannerbear - Create Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1104,
+        0
+      ],
+      "notes": "Bannerbear credential stores your API key (Bearer token) via header auth."
+    },
+    {
+      "parameters": {},
+      "id": "b1bee73d-d4c2-48b5-94de-ce2e36abd8e0",
+      "name": "Wait For Render",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1328,
+        0
+      ],
+      "webhookId": "385c76fe-b924-415f-9725-cf96845e6e1b"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.bannerbear.com/v2/images/{{ $json.uid }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "d6ca18c9-6cf0-4cb5-a78f-0ef6d418590c",
+      "name": "Bannerbear - Get Image Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1552,
+        0
+      ],
+      "notes": "For production, wrap Wait + Get Image Status in an IF loop checking status == 'completed' before continuing."
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "renderedAssets",
+        "options": {}
+      },
+      "id": "0076ea17-1554-4e0d-bb0e-41901c0e9a5d",
+      "name": "Combine Rendered Assets",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#creative-approvals"
+        },
+        "text": "=New adaptation set ready for review: {{ $('Extract File Metadata').first().json.fileName }}\n{{ $json.renderedAssets.map(a => a.metadata + \": \" + a.image_url).join(\"\\n\") }}",
+        "otherOptions": {}
+      },
+      "id": "0d27f652-b00b-4446-912b-45f7181126cb",
+      "name": "Post For Approval",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1984,
+        0
+      ],
+      "webhookId": "bf578a27-f595-466c-bf20-c35131abbd26",
+      "notes": "Manual approval checkpoint. Add a Drive/DAM upload node after this once approved."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "New Master Creative": {
+      "main": [
+        [
+          {
+            "node": "Extract File Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract File Metadata": {
+      "main": [
+        [
+          {
+            "node": "AI Agent - Format Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent - Format Plan": {
+      "main": [
+        [
+          {
+            "node": "Parse Format Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Format Plan": {
+      "main": [
+        [
+          {
+            "node": "Split By Target Format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split By Target Format": {
+      "main": [
+        [
+          {
+            "node": "Bannerbear - Create Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bannerbear - Create Image": {
+      "main": [
+        [
+          {
+            "node": "Wait For Render",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait For Render": {
+      "main": [
+        [
+          {
+            "node": "Bannerbear - Get Image Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bannerbear - Get Image Status": {
+      "main": [
+        [
+          {
+            "node": "Combine Rendered Assets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Rendered Assets": {
+      "main": [
+        [
+          {
+            "node": "Post For Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "a438ffc5-1a75-4970-9846-b3243549166d",
+  "meta": {
+    "instanceId": "8a66314fae64da8174c583e8782835df906c96a897053f89e19d48dcdc7c9b00"
+  },
+  "nodeGroups": [],
+  "id": "FYr7N4Qc9HyhanWp",
+  "tags": []
+}
